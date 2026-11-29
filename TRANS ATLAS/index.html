@@ -89,18 +89,96 @@
 
       event.stopImmediatePropagation();
       const confirmed = window.confirm(
-        'Revenir à l’état initial ? Les actions effectuées dans ce navigateur, notamment les attributions et le suivi des alertes, seront effacées.'
+        'Revenir à l’état initial ? Les actions effectuées dans ce navigateur, notamment les attributions, le suivi des alertes et les ajouts de transporteurs, seront effacées.'
       );
       if (!confirmed) return;
 
       try {
         localStorage.removeItem('logiflow-assignments-v2');
         localStorage.removeItem(lfAlertStorageKey);
+        localStorage.removeItem(addedCarrierStorageKey);
       } catch {
         window.alert('Impossible de réinitialiser les données dans ce navigateur.');
         return;
       }
       window.location.reload();
+    }, true);
+
+
+    const addedCarrierStorageKey = 'logiflow-added-carriers-v1';
+    let addedCarriers = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(addedCarrierStorageKey) || '[]');
+      if (Array.isArray(saved)) addedCarriers = saved;
+    } catch {}
+
+    const carriersPageBeforeAdd = carriersPage;
+    carriersPage = function () {
+      const rows = addedCarriers.map(carrier => [
+        carrier.name, carrier.fleet + ' véhicules', '—', carrier.insurance, '—', '—'
+      ]);
+      const rowsHtml = table([], rows, 'added-carrier', -1).split('<tbody>')[1].split('</tbody>')[0]
+        .replace(/ data-row="added-carrier" data-index="\d+" class=""/g, '');
+      const fleetTotal = 112 + addedCarriers.reduce((total, carrier) => total + carrier.fleet, 0);
+      return carriersPageBeforeAdd()
+        .replace(metric('Partenaires suivis', carriers.length, 'Dossier transporteur'),
+          metric('Partenaires suivis', carriers.length + rows.length, 'Dossier transporteur'))
+        .replace(metric('Véhicules déclarés', '112', 'Disponibilité à confirmer'),
+          metric('Véhicules déclarés', fleetTotal, 'Disponibilité à confirmer'))
+        .replace('</tbody>', () => rowsHtml + '</tbody>');
+    };
+
+    document.addEventListener('click', function (event) {
+      if (page !== 'carriers' || !event.target.closest('#app [data-action="Ajouter un transporteur"]')) return;
+      event.stopImmediatePropagation();
+      modal('Ajouter un transporteur', `
+        <form id="newCarrier">
+          <div class="field"><label for="carrierName">Nom du transporteur</label>
+            <input id="carrierName" name="name" required maxlength="120"></div>
+          <div class="field"><label for="carrierFleet">Nombre de véhicules</label>
+            <input id="carrierFleet" name="fleet" type="number" min="0" max="999999" step="1" required></div>
+          <div class="field"><label for="carrierInsurance">Assurance</label>
+            <select id="carrierInsurance" name="insurance">
+              <option>À compléter</option><option>Valide</option><option>À renouveler</option>
+            </select></div>
+          <p id="carrierError" role="alert"></p>
+        </form>`);
+      const root = document.querySelector('#modalRoot');
+      const form = root.querySelector('#newCarrier');
+      const submit = root.querySelector('[data-submit]');
+      submit.onclick = null;
+      submit.type = 'submit';
+      submit.setAttribute('form', form.id);
+      form.elements.name.focus();
+      form.elements.name.addEventListener('input', () => form.elements.name.setCustomValidity(''));
+      form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        const name = form.elements.name.value.trim();
+        const normalized = name.toLocaleLowerCase('fr');
+        const duplicate = [...carriers.map(row => row[0]), ...addedCarriers.map(row => row.name)]
+          .some(existing => existing.toLocaleLowerCase('fr') === normalized);
+        if (!name || duplicate) {
+          form.elements.name.setCustomValidity(duplicate ? 'Ce transporteur existe déjà.' : 'Saisissez un nom.');
+          form.elements.name.reportValidity();
+          return;
+        }
+
+        const next = [...addedCarriers, {
+          name,
+          fleet: form.elements.fleet.valueAsNumber,
+          insurance: form.elements.insurance.value
+        }];
+        try {
+          localStorage.setItem(addedCarrierStorageKey, JSON.stringify(next));
+        } catch {
+          form.querySelector('#carrierError').textContent = 'Impossible d’enregistrer le transporteur dans ce navigateur.';
+          return;
+        }
+        addedCarriers = next;
+        root.innerHTML = '';
+        render();
+        toast('Transporteur ajouté');
+      });
     }, true);
 
     const originalSettingsPage = settingsPage;
