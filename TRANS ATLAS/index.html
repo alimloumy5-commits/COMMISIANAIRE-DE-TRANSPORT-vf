@@ -81,4 +81,35 @@
   <script src="/assets/app.js?v=20261126-pieces-pdf"></script>
   <script src="/assets/dashboard.js?v=20261126-navigation-menu"></script>
   <script src="/assets/carrier-quote-margin.js"></script>
-  <script src="/assets/document-folders.js?v=library-pages-3"></script></body></html>
+  <script src="/assets/document-folders.js?v=library-pages-3"></script>
+  <script>
+    document.addEventListener('click', function (event) {
+      const button = event.target.closest('#app [data-action="resetSamples"]');
+      if (!button) return;
+
+      event.stopImmediatePropagation();
+      const confirmed = window.confirm(
+        'Revenir à l’état initial ? Les actions effectuées dans ce navigateur, notamment les attributions et le suivi des alertes, seront effacées.'
+      );
+      if (!confirmed) return;
+
+      try {
+        localStorage.removeItem('logiflow-assignments-v2');
+        localStorage.removeItem(lfAlertStorageKey);
+      } catch {
+        window.alert('Impossible de réinitialiser les données dans ce navigateur.');
+        return;
+      }
+      window.location.reload();
+    }, true);
+
+    const originalSettingsPage = settingsPage;
+    settingsPage = function () {
+      return originalSettingsPage()
+        .replace('Scénarios de présentation', 'Réinitialisation')
+        .replace('Réinitialisez les attributions et le parcours pour rejouer vos exemples du début, lors d’une prochaine présentation.',
+          'Retrouvez l’état initial de la plateforme en annulant les actions effectuées dans ce navigateur.')
+        .replace('Réinitialiser les exemples', 'Réinitialiser la plateforme');
+    };
+  </script>
+</body></html>
