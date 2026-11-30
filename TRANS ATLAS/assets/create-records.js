@@ -36,7 +36,7 @@
       validate: v => v.eta < v.dispatch ? 'La livraison doit être prévue à partir de la date de départ.'
         : v.origin === v.destination ? 'Choisis deux villes différentes.' : '',
       apply(v) {
-        const row = {...v, route: v.origin + ' → ' + v.destination, status: 'Planifiée', plate: '—',
+        const row = {...v, route: v.origin + ' → ' + v.destination, status: 'Planifiée', plate: '—', price: 0, cost: 0,
           scenario: 'Expédition enregistrée, départ à confirmer.'};
         lfR.push(row);
         localShipments.add(row);
@@ -194,6 +194,13 @@
       tile.dataset.folder = folder;
       tile.textContent = folder + ' · ' + docs.filter(d => d[4] === folder).length + ' documents';
       grid.append(tile);
+    }
+    const file = uploaded.get(docs[selectedDocument]);
+    if (file) {
+      const preview = template.content.querySelector('.doc-view');
+      if (preview) {
+        preview.querySelectorAll('.card-head [download], .card-head [data-action="Télécharger"], .card-head [data-action="Imprimer"]').forEach(button => button.remove());
+      }
     }
     return template.innerHTML;
   };
