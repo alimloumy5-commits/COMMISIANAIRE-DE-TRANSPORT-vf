@@ -16,6 +16,12 @@
   const customTrucks = [];
   const uploaded = new Map();
   const details = new Map();
+  const offerDetails = new Map();
+  const localShipments = new Set();
+  const paymentTotals = new Map();
+  const parseMoney = value => Number(value.replace(/[^0-9,.]/g, '').replace(',', '.'));
+  const basePeriod = lfPeriod;
+  lfPeriod = () => page === 'shipments' ? [...new Set([...basePeriod(), ...localShipments])] : basePeriod();
 
   const operations = {
     'Nouvelle expédition': {
@@ -30,9 +36,10 @@
       validate: v => v.eta < v.dispatch ? 'La livraison doit être prévue à partir de la date de départ.'
         : v.origin === v.destination ? 'Choisis deux villes différentes.' : '',
       apply(v) {
-        const row = {...v, route: v.origin + ' → ' + v.destination, status: 'Planifiée',
+        const row = {...v, route: v.origin + ' → ' + v.destination, status: 'Planifiée', plate: '—',
           scenario: 'Expédition enregistrée, départ à confirmer.'};
         lfR.push(row);
+        localShipments.add(row);
         shipments.push(lfTrackingRow(row));
       },
       prefix: 'EXP', page: 'shipments'
@@ -40,11 +47,12 @@
     'Nouvel appel d’offres': {
       fields: () => [select('client', 'Chargeur', clients.map(c => c[0])),
         field('origin', 'Ville de départ'), field('destination', 'Ville de livraison'),
-        field('goods', 'Marchandises'), number('price', 'Tarif cible HT (MAD)', '0.01'),
+        field('goods', 'Marchandises'), number('price', 'Tarif cible HT (MAD)'), number('weight', 'Poids (t)', '0.01'), number('pallets', 'Palettes'),
         field('date', 'Départ prévu', 'date')],
       validate: v => v.origin === v.destination ? 'Choisis deux villes différentes.' : '',
       apply(v) {
-        offers.push([v.ref, v.client, v.origin + ' → ' + v.destination, v.goods, money(v.price), lfDate(v.date), 'Ouvert']);
+        offerDetails.set(v.ref, v);
+        offers.push([v.ref, v.client, v.origin + ' → ' + v.destination, v.goods, money(v.price), lfDate(v.date), 'Ouvert', 2000]);
       },
       prefix: 'AO', page: 'offers'
     },
@@ -76,14 +84,34 @@
     },
     'Créer une facture': {
       fields: () => [select('client', 'Client', clients.map(c => c[0])),
-        field('description', 'Description'), number('amount', 'Montant HT (MAD)', '0.01'),
+        field('description', 'Description'), number('amount', 'Montant HT (MAD)'),
         field('date', 'Date d’échéance', 'date')],
       apply(v) {
-        invoices.push([v.ref, v.client, lfDate(v.date), money(Math.round(v.amount * 120) / 100), 'À payer']);
+        invoices.push([v.ref, v.client, lfDate(v.date), money(Math.round(v.amount * 1.2)), 'À payer']);
         details.set(v.ref, v);
         selectedBill = invoices.length - 1;
       },
       prefix: 'FAC', page: 'billing'
+    },
+    'Enregistrer un paiement': {
+      fields: () => [select('invoice', 'Facture', invoices.filter(b => b[4] !== 'Payée').map(b => b[0])),
+        number('amount', 'Montant reçu (MAD)', '0.01'), field('date', 'Date du règlement', 'date')],
+      validate(v) {
+        const bill = invoices.find(b => b[0] === v.invoice);
+        const due = bill ? parseMoney(bill[3]) - (paymentTotals.get(v.invoice) || 0) : 0;
+        return v.amount <= 0 || v.amount > due ? 'Le montant doit être positif et inférieur ou égal au solde enregistré.' : '';
+      },
+      apply(v) {
+        const bill = invoices.find(b => b[0] === v.invoice);
+        if (!bill) return;
+        const paid = Math.round(((paymentTotals.get(v.invoice) || 0) + v.amount) * 100) / 100;
+        paymentTotals.set(v.invoice, paid);
+        bill[4] = paid >= parseMoney(bill[3]) ? 'Payée' : 'Partielle';
+        payments.push([v.ref, bill[1], lfDate(v.date), money(v.amount), 'Reçu']);
+        details.set(v.ref, v);
+        selectedBill = payments.length - 1;
+      },
+      prefix: 'PAY', page: 'billing'
     },
     'Déclarer un litige': {
       fields: () => [select('shipment', 'Expédition concernée', lfR.map(r => r.ref)),
@@ -130,6 +158,25 @@
     return file.mime === 'application/pdf' ? '<p>Document PDF importé</p>' + link : originalPreview(row) + link;
   };
 
+
+  const originalOfferLoad = offerLoad;
+  offerLoad = function (index) {
+    const record = offerDetails.get(offers[index]?.[0]);
+    return record ? {...originalOfferLoad(index), tonnes: record.weight, pallets: record.pallets, goods: record.goods} : originalOfferLoad(index);
+  };
+  const originalAssignedShipment = lfAssignedShipment;
+  lfAssignedShipment = function (offer, bid) {
+    const row = originalAssignedShipment(offer, bid);
+    const record = offerDetails.get(offer[0]);
+    return record ? {...row, ref: offer[0].replace(/^AO-/, 'EXP-AO-'), dispatch: record.date} : row;
+  };
+  const originalAddAssigned = addAssignedShipment;
+  addAssignedShipment = function (offer, bid) {
+    if (!offerDetails.has(offer[0])) return originalAddAssigned(offer, bid);
+    lfSyncAssignedShipments();
+    return shipments.findIndex(row => row[0] === bid.shipment.ref);
+  };
+
   for (const record of read()) operations[record.action]?.apply(record);
   // Hydrate assignments for offers saved in this browser.
   lfSyncAssignedShipments();
@@ -154,6 +201,11 @@
   const previousBilling = billingPageV2;
   billingPageV2 = function () {
     const html = previousBilling();
+    if (activeTab === 'Paiements') {
+      const payment = details.get(payments[selectedBill % payments.length]?.[0]);
+      if (payment) return html.replace('FAC-2026-098</b>', () => esc(payment.invoice) + '</b>')
+        .replace('VIR-ATLAS-2026-712</b>', '—</b>').replace('09 novembre 2026</b>', () => esc(lfDate(payment.date)) + '</b>');
+    }
     const record = activeTab.startsWith('Factures') && details.get(invoices[selectedBill % invoices.length]?.[0]);
     if (!record) return html;
     return html.replace('Prestations transport · novembre</span>', () => esc(record.description) + '</span>')
@@ -233,7 +285,7 @@
       op.apply(record);
       root.innerHTML = '';
       if (page !== op.page) go(op.page);
-      activeTab = '';
+      activeTab = action === 'Enregistrer un paiement' ? 'Paiements' : '';
       query = '';
       if (op.page === 'documents') {
         activeDocType = action === 'Créer un dossier' ? record.name : 'Tous';
